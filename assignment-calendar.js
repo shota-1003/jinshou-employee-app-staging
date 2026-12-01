@@ -726,12 +726,13 @@
 
         // 2026-10-29 現場から「色ごと(種別ごと)に自動でまとまって表示されてほしい。現場関係(仕事・常傭・
         // 応援…)はひとかたまりに、事務や営業は上に固めてほしい」との要望。
-        // 上から ①事務・営業 → ②現場系(仕事・常傭・運搬・応援…) → ③それ以外(会議・休み等) → ④メモ。
+        // 上から ①メモ(従来どおり常に先頭。メモの画面にも「常に先頭に出ます」と書いてある)
+        //   → ②事務・営業 → ③現場系(仕事・常傭・運搬・応援…) → ④それ以外(会議・休み等)。
         // 同じ種別の中は、サーバーから来た順(=手で並べた↑↓の順)をそのまま保つ(sort は安定)。
         // 取得した直後に1か所で並べ替えるので、月表示・週ストリップ・日別一覧が同じ順になる。
         const FIELD_GROUPS = ['craft', 'haul', 'doba'];
         function scheduleGroupRank(s) {
-            if (s.is_memo) return 3;
+            if (s.is_memo) return -1;
             const c = (state.categories || []).find((x) => x.id === s.category_id) || {};
             const name = String(s.category_name || c.name || '');
             if (c.headcount_group === 'office' || c.headcount_group === 'sales'
