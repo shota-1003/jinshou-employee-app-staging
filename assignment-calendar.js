@@ -2051,7 +2051,11 @@
 
             const footer = [];
             if (state.canEdit) {
-                footer.push(sheetBtn('編集する', () => { api.close(); openEntrySheet(s); }, 'ac-primary'));
+                // メモは現場・社員を持たないので、配置の編集画面ではなくメモ専用の書き直し画面を開く。
+                footer.push(sheetBtn('編集する', () => {
+                    api.close();
+                    if (s.is_memo) openMemoSheet(s); else openEntrySheet(s);
+                }, 'ac-primary'));
                 footer.push(sheetBtn('翌日へコピー', async () => {
                     api.close();
                     await copyScheduleToDate(s.id, s.label, addDays(state.selected, 1));
@@ -2077,15 +2081,16 @@
                 const head = el('div', 'ac-dhead');
                 head.style.borderLeftColor = s.color || '#1a73e8';
                 head.append(el('div', 'ac-dsite', s.label));
-                const sub = [labelDate(state.selected), s.category_name];
+                const sub = [labelDate(state.selected), s.is_memo ? 'メモ' : s.category_name];
                 if (s.status !== 'confirmed') sub.push('未確定');
                 head.append(el('div', 'ac-dsub', sub.join(' ／ ')));
-                head.append(el('div', 'ac-dcount', `${s.member_count}人`));
+                // メモは社員を指定しないので「0人」は出さない(一覧のカードと同じ扱い)。
+                if (!s.is_memo) head.append(el('div', 'ac-dcount', `${s.member_count}人`));
                 box.append(head);
 
                 row('日付', labelDate(state.selected) + (rokuyouOf(state.selected) ? `（${rokuyouOf(state.selected)}）` : ''));
-                row('種別', s.category_name + (s.counts_as_deployment ? '' : '（配置人数に含めない）'));
-                row('稼働形態', modeOf(s) === 'sub_contract'
+                if (!s.is_memo) row('種別', s.category_name + (s.counts_as_deployment ? '' : '（配置人数に含めない）'));
+                if (!s.is_memo) row('稼働形態', modeOf(s) === 'sub_contract'
                     ? '下請け請負（現場を丸ごと協力会社へ／人数は未把握でよい）'
                     : (modeOf(s) === 'sub_support'
                         ? '下請け応援（この日は自社が行かず協力会社に応援を依頼）'
@@ -3615,35 +3620,46 @@
         // 保存先は配置と同じ assignment_schedules(is_memo=trueの行)で、
         // 新しい表は作らない。
         // -----------------------------------------------------------
-        function openMemoSheet() {
-            const memoDate = state.selected;   // 開いた時点の日付で保存する(裏で画面が動いても別の日へ入れない)
-            const draft = { title: '' };
+        // 2026-12-01 現場から「メモを書いたあとに時間を足したくて『編集する』を押すと、現場の配置の
+        // 画面に飛んでしまい、メモを書き直せない」との指摘。既存のメモを渡すと、同じ画面で
+        // 内容を書き直せる(保存先は同じ行の上書きで、新しいメモは増えない)。
+        function openMemoSheet(existing) {
+            // 開いた時点の日付で保存する(裏で画面が動いても別の日へ入れない)。
+            // 書き直すときはそのメモ自身の日付を使う。
+            const memoDate = (existing && existing.date) || state.selected;
+            const draft = { title: existing ? String(existing.title || existing.label || '') : '' };
             let inputEl = null;
             async function save() {
                 const title = (draft.title || '').trim();
                 if (!title) { toast('メモの内容を入力してください'); if (inputEl) inputEl.focus(); return; }
                 // 種別は必須項目のため、メモ専用に会社共通の「その他」種別を使う。
                 // (種別そのものはメモの見た目には使わない。表示はis_memoで専用色にする)
+                // 書き直すときは、もとのメモの種別・状態をそのまま残す。
                 const fallbackCat = state.categories.find((c) => c.code === 'other_work')
                     || state.categories[state.categories.length - 1] || state.categories[0] || {};
                 if (writeBusy) return;
                 writeBusy = true;
                 try {
                     await rpc('assignment_save_schedule', {
-                        p_employee_code: me, p_schedule_id: null, p_date: memoDate,
-                        p_site_id: null, p_category_id: fallbackCat.id,
-                        p_title: title, p_start_time: null, p_end_time: null,
-                        p_meeting_time: null, p_note: null, p_members: [],
-                        p_status: 'draft', p_is_memo: true,
+                        p_employee_code: me, p_schedule_id: existing ? existing.id : null, p_date: memoDate,
+                        p_site_id: null, p_category_id: existing ? existing.category_id : fallbackCat.id,
+                        p_title: title,
+                        p_start_time: existing ? (existing.start_time || null) : null,
+                        p_end_time: existing ? (existing.end_time || null) : null,
+                        p_meeting_time: existing ? (existing.meeting_time || null) : null,
+                        p_note: existing ? (existing.note || null) : null,
+                        p_important_note: existing ? (existing.important_note || null) : null,
+                        p_members: existing ? null : [],
+                        p_status: existing ? (existing.status || 'draft') : 'draft', p_is_memo: true,
                     });
                     await Promise.all([loadMonth(), loadDay()]);
                     render();
                     api.close();
-                    toast('メモを登録しました');
+                    toast(existing ? 'メモを書き直しました' : 'メモを登録しました');
                 } catch (e) { fail(e); } finally { writeBusy = false; }
             }
             const api = sheet(
-                `${labelDate(state.selected)} のメモ`,
+                existing ? `${labelDate(memoDate)} のメモを書き直す` : `${labelDate(state.selected)} のメモ`,
                 (box) => {
                     box.append(el('div', 'ac-schedmeta',
                         '現場・社員を指定しない一言メモです。カレンダー上は専用の色で常に先頭に出ます。'));
@@ -3651,6 +3667,7 @@
                     titleField.append(el('div', 'ac-label', 'メモの内容'));
                     inputEl = el('input', 'ac-input');
                     inputEl.placeholder = '例: スカイトピア労基 13:30';
+                    inputEl.value = draft.title;
                     inputEl.addEventListener('input', () => { draft.title = inputEl.value; });
                     inputEl.addEventListener('keydown', (ev) => {
                         if (ev.key === 'Enter') { ev.preventDefault(); save(); }
@@ -3659,7 +3676,7 @@
                     box.append(titleField);
                     setTimeout(() => inputEl.focus(), 60);
                 },
-                [sheetBtn('登録', save, 'ac-primary')],
+                [sheetBtn(existing ? '保存' : '登録', save, 'ac-primary')],
             );
         }
 
