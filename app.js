@@ -27,7 +27,7 @@ const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
 const APP_BUILD_VERSION = 'jinshou-employee-app-v318-staging';
-const BUILD_DEPLOYED_AT = '2026-12-01T18:15:16.513Z';
+const BUILD_DEPLOYED_AT = '2026-12-02T04:46:15.748Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -15975,12 +15975,33 @@ async function doSubmitDailyReport(isDraft) {
     const commuteOvertimeHoursVal = el.querySelector('.dr-commute-overtime-hours').value;
     if (earlyCommuteChecked && !earlyCommuteHoursVal) { showError('daily-report-error', '通勤早出の時間を入力してください。'); return; }
     if (commuteOvertimeChecked && !commuteOvertimeHoursVal) { showError('daily-report-error', '通勤残業の時間を入力してください。'); return; }
-    // 現場外の日は、県外に行った県を必ず入れる(出張にチェックだけして県が空だと、旅費が付かなかったため)。社員の日報(本人・管理者の代理入力)が対象。外注は対象外。
+    // 出張にチェックした日は、現場に県が登録されていなければ、行き先の県を必ず入れる(2026-12-02 Shota指示。県が空だと旅費が付かない)。
+    // 現場に県があれば不要。社員の日報(本人・管理者の代理入力)が対象。外注は対象外。
+    // 画面の表示状態(現場外の欄が開いているか)には頼らず、提出の瞬間に現場の県を確認し直す。
     const offW = el.querySelector('.dr-offsite-wrap');
     const employeeReport = dailyReportTarget.type !== 'subcontractor';
-    if (!isDraft && employeeReport && offW && offW.style.display === 'block') {
+    let offsitePrefForEntry = null;
+    if (!isDraft && employeeReport && el.querySelector('.dr-is-business-trip').checked) {
+      let sitePref = '';
+      let siteKnown = false;
+      if (newSiteName) {
+        showError('daily-report-error', '新しい現場で出張にチェックした場合は、現場の県が分かりません。「現場外」を選んで県を入れるか、出張のチェックを外してください。'); return;
+      }
+      try {
+        const rowsT = await rpc('get_site_trip_info', { p_employee_code: session.employeeCode, p_site_id: Number(siteId) });
+        const infoT = Array.isArray(rowsT) ? rowsT[0] : rowsT;
+        if (infoT) { siteKnown = true; sitePref = (infoT.prefecture || '').trim(); }
+      } catch (eT) { /* 取れない時は県を求める側に倒す */ }
+      if (!siteKnown || !sitePref) {
+        const offOut = !!(offW && offW.querySelector('.dr-offsite-out').checked);
+        const offPref = offW ? offW.querySelector('.dr-offsite-pref').value : '';
+        if (!offW || offW.style.display !== 'block') { showError('daily-report-error', '出張にチェックした場合は、行き先の県が必要です。この現場には県が登録されていません。県のある現場を選ぶか、出張のチェックを外してください。'); return; }
+        if (!offOut) { showError('daily-report-error', '出張にチェックした場合は、「県外」にチェックして行き先の県を選んでください。'); return; }
+        if (!offPref) { showError('daily-report-error', '出張にチェックした場合は、行き先の県を選んでください。'); return; }
+        offsitePrefForEntry = offPref;
+      }
+    } else if (!isDraft && employeeReport && offW && offW.style.display === 'block') {
       const offOut = offW.querySelector('.dr-offsite-out').checked;
-      if (el.querySelector('.dr-is-business-trip').checked && !offOut) { showError('daily-report-error', '現場外で出張にチェックした場合は、「県外」にチェックして行き先の県を選んでください。'); return; }
       if (offOut && !offW.querySelector('.dr-offsite-pref').value) { showError('daily-report-error', '県外に行った場合は、行き先の県を選んでください。'); return; }
     }
     const hcEl = el.querySelector('.dr-headcount');
@@ -16003,6 +16024,7 @@ async function doSubmitDailyReport(isDraft) {
       is_business_trip: el.querySelector('.dr-is-business-trip').checked,
       is_overnight: false, // 出張は日次フラグのみ(宿泊日数は日報で扱わない)
       overnight_nights: null,
+      offsite_prefecture: offsitePrefForEntry,
     });
   }
 
