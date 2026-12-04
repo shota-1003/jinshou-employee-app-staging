@@ -940,8 +940,15 @@
   /* 2026-09-29 Shota実機指摘: 右の日別パネルが狭くて見づらい。月グリッドは
      日付+色帯だけで文字量が少なく、右側の現場カード(役割・確認状況・氏名まで
      文字で出す)ほど幅を必要としないため、右側の比率を増やす。 */
-  grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
-  gap: 14px;
+  /* 左右の幅は JS が --ac-cols に入れる(「左を大きく/右を大きく」ボタンと境目のドラッグ、
+     2026-12-04)。真ん中の14pxは、ドラッグで幅を変える境目。 */
+  grid-template-columns: var(--ac-cols, minmax(0, 54fr) 14px minmax(0, 46fr));
+  /* 【重要】行の高さをこの領域の高さで止める(2026-12-04 Shota指摘「スクロールができないから
+     下の月が見えない」)。これが無いと行が「中身の高さ」まで伸び、月カレンダーが画面より
+     高くなっても、はみ出した分が切り取られて各列の中でスクロールできなかった。
+     月の行の高さも「月カレンダーの列の高さ」から計算するので、行がさらに伸びる悪循環にもなっていた。 */
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
   padding: 14px;
   /* 2026-10-26 Shota指摘「おい治ってないわ」: 1760pxで止めていたせいで、広いモニターでは
      右側にまだ使っていない余白が残っていた。「もっと右を広げてほしい」という要望を
@@ -958,6 +965,23 @@
   border: 1px solid var(--ac-line); border-radius: 8px; background: #fff;
 }
 .ac-root[data-layout="wide"] .ac-day { padding-bottom: 12px; }
+
+/* 左右の境目(PCのみ): つかんで動かせる。細い線の握りを真ん中に出す。 */
+.ac-splitter {
+  position: relative; cursor: col-resize; touch-action: none; user-select: none;
+  min-height: 0;
+}
+.ac-splitter::after {
+  content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 56px;
+  transform: translate(-50%, -50%); border-radius: 3px; background: var(--ac-line-strong);
+}
+.ac-splitter:hover::after, .ac-splitter.ac-dragging::after { background: var(--ac-accent); }
+.ac-splitter.ac-dragging { background: rgba(18, 33, 63, .06); }
+
+/* ヘッダーの「左を大きく/ふつう/右を大きく」(PCのみ) */
+.ac-seg { display: flex; gap: 2px; margin-left: 10px; }
+.ac-hbtn.ac-segbtn { font-size: 13px; padding: 7px 10px; }
+.ac-hbtn.ac-segbtn.ac-on { background: #f2c022; color: #12213f; }
 /* 曜日行はカラムの中で吸着させる。 */
 .ac-root[data-layout="wide"] .ac-dow div { font-size: 15px; padding: 5px 0; }
 

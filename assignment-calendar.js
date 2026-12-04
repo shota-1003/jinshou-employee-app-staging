@@ -298,6 +298,66 @@
         elToast.hidden = true;
         root.append(elHeader, elWeekNav, elOffline, elBody, elToast);
 
+        // -----------------------------------------------------------
+        // PCの左右(月カレンダー/選択日の一覧)の幅(2026-12-04 Shota要望)。
+        // 縦長の画面や狭いウィンドウでは、片方が小さくて文字が読めない。使う人が
+        // 「左を大きく/右を大きく」を選べるようにし、境目のドラッグで細かく動かせる。
+        // 値は「左の割合(%)」だけを端末に覚えておく(再描画しても、開き直しても保つ)。
+        // -----------------------------------------------------------
+        const SPLIT_KEY = 'ac_wide_split_left_v1';
+        const SPLIT_DEFAULT = 54;
+        const SPLIT_MIN = 22;
+        const SPLIT_MAX = 78;
+        let wideSplit = SPLIT_DEFAULT;
+        try {
+            const saved = Number(store.getItem(SPLIT_KEY));
+            if (Number.isFinite(saved) && saved >= SPLIT_MIN && saved <= SPLIT_MAX) wideSplit = saved;
+        } catch (_) { /* 読めなければ既定の幅 */ }
+        function applySplit() {
+            const l = Math.round(wideSplit * 10) / 10;
+            root.style.setProperty('--ac-cols', `minmax(0, ${l}fr) 14px minmax(0, ${Math.round((100 - l) * 10) / 10}fr)`);
+        }
+        function setSplit(v, persist) {
+            wideSplit = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, v));
+            applySplit();
+            if (persist) { try { store.setItem(SPLIT_KEY, String(wideSplit)); } catch (_) { /* 保存できなくても動かす */ } }
+        }
+        applySplit();
+        // 左右の境目。ドラッグで幅を変え、ダブルクリックで元の幅に戻す。
+        function makeSplitter() {
+            const h = el('div', 'ac-splitter');
+            h.title = 'ドラッグで左右の幅を変えられます(ダブルクリックで元に戻す)';
+            h.setAttribute('role', 'separator');
+            h.setAttribute('aria-orientation', 'vertical');
+            h.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                h.setPointerCapture(ev.pointerId);
+                h.classList.add('ac-dragging');
+                const cs = getComputedStyle(elBody);
+                const rect = elBody.getBoundingClientRect();
+                const padL = parseFloat(cs.paddingLeft) || 0;
+                const padR = parseFloat(cs.paddingRight) || 0;
+                const inner = rect.width - padL - padR - 14;   // 14 = 境目の幅
+                const move = (e) => {
+                    if (inner <= 0) return;
+                    setSplit(((e.clientX - rect.left - padL - 7) / inner) * 100, false);
+                };
+                const up = () => {
+                    h.classList.remove('ac-dragging');
+                    h.removeEventListener('pointermove', move);
+                    h.removeEventListener('pointerup', up);
+                    h.removeEventListener('pointercancel', up);
+                    setSplit(wideSplit, true);
+                    renderHeader();
+                };
+                h.addEventListener('pointermove', move);
+                h.addEventListener('pointerup', up);
+                h.addEventListener('pointercancel', up);
+            });
+            h.addEventListener('dblclick', () => { setSplit(SPLIT_DEFAULT, true); renderHeader(); });
+            return h;
+        }
+
         let toastTimer = null;
         function toast(msg) {
             elToast.textContent = msg;
@@ -330,6 +390,21 @@
                 btn('日付', openJumpSheet),
                 // 月の延べ人工。画面を数字だらけにしないよう、押したときだけシートで出す。
                 btn('月集計', openMonthTotalSheet),
+            );
+            if (isWide()) {
+                // PCだけ: 左右どちらを大きく見るかを選ぶ(現在の幅に近いものが点灯する)。
+                const seg = el('div', 'ac-seg');
+                const presets = [['左を大きく', 70], ['ふつう', SPLIT_DEFAULT], ['右を大きく', 30]];
+                const nearest = presets.reduce((a, b) => (Math.abs(b[1] - wideSplit) < Math.abs(a[1] - wideSplit) ? b : a));
+                for (const [label, v] of presets) {
+                    const b = btn(label, () => { setSplit(v, true); renderHeader(); }, 'ac-segbtn' + (v === nearest[1] ? ' ac-on' : ''));
+                    b.title = v === SPLIT_DEFAULT ? '左右の幅を標準に戻します'
+                        : (v > SPLIT_DEFAULT ? '月カレンダー(左)を広げ、一覧(右)を狭めます' : '選択日の一覧(右)を広げ、月カレンダー(左)を狭めます');
+                    seg.append(b);
+                }
+                elHeader.append(seg);
+            }
+            elHeader.append(
                 el('div', 'ac-spacer'),
                 btn('🔍', openSearchSheet, 'ac-icon'),
                 btn('☰', openMenuSheet, 'ac-icon'),
@@ -5517,6 +5592,7 @@
                 renderMine(elBody);
             } else if (isWide()) {
                 renderMonth(elBody);
+                elBody.append(makeSplitter());
                 renderDay(elBody);
                 reflowMonthIfNeeded();
             } else if (state.mobileMode === 'month') {
