@@ -49,8 +49,10 @@
   /* --ac-host-bottom は、画面の下に固定で乗っているもの(社員ポータルの下タブ等)の高さ。
      上だけ引くと、月表示の最後の週がその下タブに隠れる(2026-09-06 実機指摘)。
      載せる側が決め打ちで指定するのではなく、カレンダー自身が実測して入れる。 */
-  height: calc(100vh - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
-  height: calc(100dvh - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
+  /* --ac-zoom は、ポータルが広い画面で html 全体を拡大している倍率(通常 1)。vh/dvh は拡大前の
+     画面の高さなので、そのまま使うと拡大率の倍だけ画面より高くなり、下が切れる(2026-12-04)。 */
+  height: calc((100vh / var(--ac-zoom, 1)) - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
+  height: calc((100dvh / var(--ac-zoom, 1)) - var(--ac-host-offset, 0px) - var(--ac-host-bottom, 0px));
   overflow: hidden;
 }
 .ac-header, .ac-weeknav, .ac-offline { flex: 0 0 auto; }
@@ -427,10 +429,10 @@
 .ac-sheet[hidden] { display: none; }
 .ac-sheetbody {
   background: #fff; width: 100%; max-width: 720px;
-  max-height: 92vh;
+  max-height: calc(92vh / var(--ac-zoom, 1));
   /* iOSでキーボードが出ると vh は変わらないが dvh は縮む。
      dvhを使うことで、入力中でも決定ボタンが画面内に残る。 */
-  max-height: 92dvh;
+  max-height: calc(92dvh / var(--ac-zoom, 1));
   border-radius: 10px 10px 0 0; display: flex; flex-direction: column; overflow: hidden;
 }
 .ac-sheethead {
@@ -845,7 +847,7 @@
    最初から画面の高さいっぱいで開く。内容でシート高が決まる作りだと、実機では
    2〜3行しか見えず「役割別/人別/外注別/現場別」を切り替えて比べられない。
    ヘッダー(タイトル・✕)と足元の合計は固定し、一覧だけをスクロールさせる。 */
-.ac-sheetbody.ac-tall { height: 88vh; height: 88dvh; }
+.ac-sheetbody.ac-tall { height: calc(88vh / var(--ac-zoom, 1)); height: calc(88dvh / var(--ac-zoom, 1)); }
 .ac-sheetbody.ac-tall .ac-sheetscroll { flex: 1 1 auto; min-height: 0; }
 /* シート内の一覧は既定で168px(約3行)に抑えているが、上のシートでは全部使う。 */
 .ac-list.ac-listfull { max-height: none; overflow-y: visible; }
@@ -1018,9 +1020,9 @@
 .ac-root[data-layout="wide"] .ac-sheet { align-items: center; }
 .ac-root[data-layout="wide"] .ac-sheetbody {
   max-width: 1040px; width: calc(100% - 80px);
-  border-radius: 12px; max-height: 85vh;
+  border-radius: 12px; max-height: calc(85vh / var(--ac-zoom, 1));
 }
-.ac-root[data-layout="wide"] .ac-sheetbody.ac-tall { height: 82vh; }
+.ac-root[data-layout="wide"] .ac-sheetbody.ac-tall { height: calc(82vh / var(--ac-zoom, 1)); }
 .ac-root[data-layout="wide"] .ac-sheethead h3 { font-size: 17px; }
 .ac-root[data-layout="wide"] .ac-tab { font-size: 15px; padding: 10px 4px; }
 
@@ -1140,7 +1142,7 @@
 
 /* PCは月集計をほぼ全画面にして、月次表をできるだけ大きく見せる。 */
 .ac-root[data-layout="wide"] .ac-sheetbody.ac-full {
-  max-width: none; width: 96vw; height: 92vh; max-height: 92vh;
+  max-width: none; width: calc(96vw / var(--ac-zoom, 1)); height: calc(92vh / var(--ac-zoom, 1)); max-height: calc(92vh / var(--ac-zoom, 1));
 }
 /* 余った横幅は名前列へ回し、表を画面幅いっぱいに広げる。 */
 .ac-root[data-layout="wide"] .ac-mxtable { font-size: 14px; width: 100%; }

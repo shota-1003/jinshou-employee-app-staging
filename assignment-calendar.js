@@ -323,6 +323,17 @@
             if (persist) { try { store.setItem(SPLIT_KEY, String(wideSplit)); } catch (_) { /* 保存できなくても動かす */ } }
         }
         applySplit();
+        // ポータルが広い画面で html を拡大しているときの拡大率(通常は1)。CSS の高さ・幅の計算に使う。
+        function zoomFactor() {
+            const z = parseFloat(getComputedStyle(document.documentElement).zoom);
+            return Number.isFinite(z) && z > 0 ? z : 1;
+        }
+        function syncZoom() {
+            const z = zoomFactor();
+            if (root.style.getPropertyValue('--ac-zoom') !== String(z)) root.style.setProperty('--ac-zoom', String(z));
+            return z;
+        }
+        syncZoom();
         // 左右の境目。ドラッグで幅を変え、ダブルクリックで元の幅に戻す。
         function makeSplitter() {
             const h = el('div', 'ac-splitter');
@@ -335,12 +346,14 @@
                 h.classList.add('ac-dragging');
                 const cs = getComputedStyle(elBody);
                 const rect = elBody.getBoundingClientRect();
-                const padL = parseFloat(cs.paddingLeft) || 0;
-                const padR = parseFloat(cs.paddingRight) || 0;
-                const inner = rect.width - padL - padR - 14;   // 14 = 境目の幅
+                // マウス位置・要素の位置は拡大後の見た目の px、余白や境目の幅は CSS の px。拡大率でそろえる。
+                const z = zoomFactor();
+                const padL = (parseFloat(cs.paddingLeft) || 0) * z;
+                const padR = (parseFloat(cs.paddingRight) || 0) * z;
+                const inner = rect.width - padL - padR - 14 * z;   // 14 = 境目の幅
                 const move = (e) => {
                     if (inner <= 0) return;
-                    setSplit(((e.clientX - rect.left - padL - 7) / inner) * 100, false);
+                    setSplit(((e.clientX - rect.left - padL - 7 * z) / inner) * 100, false);
                 };
                 const up = () => {
                     h.classList.remove('ac-dragging');
@@ -495,7 +508,7 @@
         // 引き算で決めるのをやめ、「曜日+日付 / 予定5件 / +N」が入る高さを基準にする。
         // 上部が画面を占領しないよう、画面の35%を上限にする。
         function weekStripHeight() {
-            const vh = window.innerHeight || 700;
+            const vh = (window.innerHeight || 700) / zoomFactor();
             const want = WEEK_DAYNUM_H + (WEEK_CHIP_ROW * WEEK_CHIPS_TARGET) + WEEK_MORE_H + 4;
             return Math.max(72, Math.min(want, Math.floor(vh * 0.35)));
         }
@@ -955,7 +968,7 @@
                 ? Math.round(elWeekNav.getBoundingClientRect().height) : 0;
             const h = (colEl && colEl.clientHeight)
                 || (elBody.clientHeight ? elBody.clientHeight + stripH : 0)
-                || window.innerHeight || 800;
+                || (window.innerHeight ? window.innerHeight / zoomFactor() : 0) || 800;
             const available = Math.max(240, h - (gridTop || 0));
             const cell = Math.max(wide ? 96 : 72, Math.min(wide ? 220 : 170, Math.floor(available / weeks)));
             const chips = Math.max(3, Math.floor((cell - num) / row));
@@ -5493,9 +5506,10 @@
         // 上部へ伝えないよう、実際に変わったときだけ書き換える(2026-09-04)。
         let lastHeights = '';
         function syncHeaderHeight() {
-            const h = Math.round(elHeader.getBoundingClientRect().height);
+            const z = zoomFactor();
+            const h = Math.round(elHeader.getBoundingClientRect().height / z);
             const d = elWeekNav.style.display === 'none'
-                ? 0 : Math.round(elWeekNav.getBoundingClientRect().height);
+                ? 0 : Math.round(elWeekNav.getBoundingClientRect().height / z);
             const key = h + '/' + d;
             if (key === lastHeights) return;
             lastHeights = key;
@@ -5531,11 +5545,17 @@
         }
 
         function syncHostOffset() {
-            const top = Math.max(0, Math.round(root.getBoundingClientRect().top));
+            // ポータルは広い画面で html 全体を拡大する(style.css の zoom: 1.15〜2)。その拡大の中では
+            // 画面の高さ(vh/innerHeight)と要素の位置(getBoundingClientRect)は「見た目の px」で、
+            // CSS の px とは拡大率ぶんずれる。ずれたまま高さを決めると、カレンダーが拡大率の倍だけ
+            // 画面より高くなり、下が切れてスクロールもできなかった(2026-12-04 Shota指摘「下の月が見えない」)。
+            // 測った値を拡大率で割って、CSS の px にそろえる。
+            const z = syncZoom();
+            const top = Math.max(0, Math.round(root.getBoundingClientRect().top / z));
             const cur = parseInt(root.style.getPropertyValue('--ac-host-offset') || '0', 10) || 0;
             // 自分自身の高さを変えると rect.top も動きうるので、実際に変わったときだけ書く
             if (Math.abs(top - cur) >= 1) root.style.setProperty('--ac-host-offset', `${top}px`);
-            const bottom = hostBottomInset();
+            const bottom = Math.round(hostBottomInset() / z);
             const curB = parseInt(root.style.getPropertyValue('--ac-host-bottom') || '0', 10) || 0;
             if (Math.abs(bottom - curB) >= 1) root.style.setProperty('--ac-host-bottom', `${bottom}px`);
         }
