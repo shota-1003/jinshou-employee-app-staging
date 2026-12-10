@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v319-staging';
-const BUILD_DEPLOYED_AT = '2026-12-04T12:57:40.313Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v320-staging';
+const BUILD_DEPLOYED_AT = '2026-12-10T03:32:27.830Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -10617,7 +10617,7 @@ async function loadAttendanceFilterOptions() {
       document.getElementById('am-employee-filter').dataset.loaded = '1';
     }
     if (!document.getElementById('am-company-filter').dataset.loaded) {
-      const companies = await rpc('admin_list_subcontractor_companies', { p_admin_employee_code: session.employeeCode, p_include_inactive: false });
+      const companies = await rpc('admin_list_subcontractor_companies', { p_admin_employee_code: session.employeeCode, p_include_inactive: false }, { expectPermissionDenied: true }); // 絞り込み欄の任意の候補。日報管理の権限が無い人(経理担当など)には正しく断られるだけなので異常として報告しない(2026-12-10 本番で0014が27回・通知1回)
       document.getElementById('am-company-filter').innerHTML = '<option value="">すべての外注会社</option>' + companies.map((c) => `<option value="${c.id}">${c.company_name}</option>`).join('');
       document.getElementById('am-company-filter').dataset.loaded = '1';
     }
@@ -17809,6 +17809,9 @@ async function loadDailyReportEditRequestsAdmin() {
 // この2つが無いとカード件数と一覧件数が構造的に一致しない(残課題 R-1)。
 let areqFilters = { type: '', category: '', status: '', name: '', dateFrom: '', dateTo: '', decidedFrom: '', decidedTo: '', site: '', partner: '' };
 let areqRows = [];
+// admin_search_requests が返す上限(DB側 LIMIT 200。202610012201_employee-portal.sql)。
+// 返ってきた行数がこの値に達していたら「打ち切られている」と判断し、件数を名乗らない。
+const AREQ_ROW_LIMIT = 200;
 let areqSort = { col: 'requested_at', dir: 'desc' };
 
 
@@ -17943,7 +17946,14 @@ async function loadAdminAllRequests() {
       p_partner_name: areqFilters.partner || null,
       p_keyword: null,
     });
-    countEl.textContent = `${areqRows.length}件`;
+    // 一覧は admin_search_requests が LIMIT 200 で打ち切る(202610012201_employee-portal.sql)。
+    // 以前は打ち切られた200件をそのまま「200件」と出していたため、ホームのカードの件数(915件等)と
+    // 食い違い、「全部出ている」と読めてしまった(2026-12-09)。上限に達したときは件数を名乗らず、
+    // 先頭200件だけであることと絞り込みを促す。本当の合計はDB側の変更が要るため、ここでは
+    // 「嘘の件数を出さない」ことを優先する。
+    countEl.textContent = areqRows.length >= AREQ_ROW_LIMIT
+      ? `先頭${AREQ_ROW_LIMIT}件のみ表示しています(これより多くあります。種類・状態・期間で絞り込んでください)`
+      : `${areqRows.length}件`;
     // 先に一覧を出す。以前はこの後の「承認方式」の追加取得を待ってから描いていたため、
     // その1回が返ってこないと一覧が「読み込み中...」のまま永久に出なかった
     // (2026-09-07、実機の画面録画で「件数は出ているのに一覧が出ない」状態を確認)。
@@ -18874,7 +18884,7 @@ async function loadDailyReportManagement(opts) {
   loadDrmMissingBanner();
 
   try {
-    const companies = await rpc('admin_list_subcontractor_companies', { p_admin_employee_code: session.employeeCode, p_include_inactive: false });
+    const companies = await rpc('admin_list_subcontractor_companies', { p_admin_employee_code: session.employeeCode, p_include_inactive: false }, { expectPermissionDenied: true }); // 絞り込み欄の任意の候補。日報管理の権限が無い人(経理担当など)には正しく断られるだけなので異常として報告しない(2026-12-10 本番で0014が27回・通知1回)
     document.getElementById('drm-company-select').innerHTML = '<option value="">すべての外注会社</option>' + companies.map((c) => `<option value="${c.id}">${c.company_name}</option>`).join('');
   } catch (e) { /* 無視 */ }
 
