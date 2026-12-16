@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v320-staging';
-const BUILD_DEPLOYED_AT = '2026-12-10T03:32:27.830Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v321-staging';
+const BUILD_DEPLOYED_AT = '2026-12-16T07:27:25.371Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -4233,6 +4233,12 @@ async function doSubmitMeeting() {
   }
   if (participantCodes.length === 0) {
     showError('meeting-error', '参加社員を1人以上選択してください。');
+    return;
+  }
+  // 2026-12-16 Shota指示: 自社の社員同士で食事に行くのは会議申請で出す。誰と・どこの店に行くかが無いと出せない
+  // (参加社員は上で必須。食事ありのときは店名を必須にする。会議室だけの会議は場所を空でもよい)。
+  if (hasMeal && !place) {
+    showError('meeting-error', '食事ありの場合は、行く店の名前を「場所」に入力してください。');
     return;
   }
 
