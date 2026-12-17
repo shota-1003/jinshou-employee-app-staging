@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v322-staging';
-const BUILD_DEPLOYED_AT = '2026-12-17T01:27:40.016Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v323-staging';
+const BUILD_DEPLOYED_AT = '2026-12-17T01:53:43.588Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -2512,7 +2512,18 @@ function renderPreapprovalDiscrepancy(card, state) {
   if (level === 'none') { if (warn) warn.remove(); return; }
   if (!warn) { warn = document.createElement('div'); warn.className = 'preapproval-discrepancy-warn'; block.appendChild(warn); }
   warn.style.cssText = 'margin-top:8px; padding:8px 10px; border-radius:8px; background:#fff8e1; color:#8a5300; font-size:13px; font-weight:600;';
-  warn.textContent = `⚠️ 事前申請の予定金額 ${Number(planned.amount).toLocaleString()}円 に対し、実際 ${amt.toLocaleString()}円（差 ${diff >= 0 ? '+' : ''}${diff.toLocaleString()}円${pct != null ? '・' + pct.toFixed(0) + '%' : ''}）と${level === 'major' ? '大きく異なります' : '差があります'}。内容をご確認ください。`;
+  let txt = warn.querySelector('.pd-text');
+  if (!txt) { warn.textContent = ''; txt = document.createElement('div'); txt.className = 'pd-text'; warn.appendChild(txt); }
+  txt.textContent = `⚠️ 事前申請の予定金額 ${Number(planned.amount).toLocaleString()}円 に対し、実際 ${amt.toLocaleString()}円（差 ${diff >= 0 ? '+' : ''}${diff.toLocaleString()}円${pct != null ? '・' + pct.toFixed(0) + '%' : ''}）と${level === 'major' ? '大きく異なります' : '差があります'}。内容をご確認ください。`;
+  // 予定と大きく違う明細は、承認者ではなく申請する本人が「なぜ違うか」を書く(2026-12-17 Shota指示)。
+  let wrap = warn.querySelector('.pd-reason-wrap');
+  if (level === 'major') {
+    if (!wrap) {
+      wrap = document.createElement('div'); wrap.className = 'pd-reason-wrap'; wrap.style.cssText = 'margin-top:6px; font-weight:400;';
+      wrap.innerHTML = '<label style="font-weight:700;">金額が違う理由(必須)</label><textarea class="item-diff-reason" rows="2" style="width:100%;margin-top:4px;" placeholder="例: 参加人数が増えたため。2次会の分も含む"></textarea>';
+      warn.appendChild(wrap);
+    }
+  } else if (wrap) wrap.remove();
 }
 
 async function searchAndShowPreapprovals(card, itemId) {
@@ -3380,6 +3391,13 @@ async function doSubmitExpense() {
       }
     }
 
+    let diffReason = null;
+    const diffEl = card.querySelector('.item-diff-reason');
+    if (diffEl) {
+      diffReason = diffEl.value.trim();
+      if (!diffReason) { showError('expense-error', `${label}: 事前申請の予定金額と大きく違います。金額が違う理由を入力してください。`); diffEl.focus(); return; }
+    }
+
     items.push({
       document_date: date, store, amount, tax_amount: tax ? Number(tax) : null,
       site_id: siteId, site_name: siteName, new_site_name: newSiteName,
@@ -3387,7 +3405,7 @@ async function doSubmitExpense() {
       purpose_category: purposeCategory, purpose,
       partner_participants: partnerParticipants, partner_participant_count: partnerCount,
       our_participant_employee_codes: ourCodes,
-      entertainment_preapproval_id: entertainmentPreapprovalId, admin_override_reason: overrideReason,
+      entertainment_preapproval_id: entertainmentPreapprovalId, admin_override_reason: overrideReason, preapproval_diff_reason: diffReason,
       payment_method: payment, content_description: note || null,
       account_category_candidate: state.accountCategoryCandidate || null, account_category_confidence: state.accountCategoryConfidence || null,
       drive_file_id: state.driveFileId, drive_file_url: state.driveFileUrl,
@@ -7796,7 +7814,7 @@ function exdPreappChecks(cmp) {
   const ev = cmp.event || {};
   const multi = Number(ev.item_count || 0) > 1;
   const amtText = `事前申請の予定 ${f.y(pre.planned_amount)} / 実際 ${f.y(multi ? ev.actual_total : act.amount)}${multi ? `(この事前申請に紐づく経費${ev.item_count}件の合計)` : ''}`;
-  if (disc.level === 'major') checks.push({ s: 'bad', t: `金額が大きく違います(${amtText})` });
+  if (disc.level === 'major') checks.push({ s: 'bad', t: `金額が大きく違います(${amtText})${cmp.applicant_reason ? ' 申請者の理由: ' + cmp.applicant_reason : ' 申請者の理由: 未記入'}` });
   else if (disc.level === 'attention') checks.push({ s: 'warn', t: `金額に差があります(${amtText})` });
   else checks.push({ s: 'ok', t: `金額は予定の範囲内(${amtText})` });
   const level = checks.some((c) => c.s === 'bad') ? 'bad' : (checks.some((c) => c.s === 'warn') ? 'warn' : 'ok');
@@ -7840,6 +7858,7 @@ function exdPreappDecisionNoteHtml(full) {
   const res = cmps.map((c) => ({ c, r: exdPreappChecks(c) })).filter((x) => x.r);
   const bad = res.filter((x) => x.r.level === 'bad');
   const major = cmps.filter((c) => c.discrepancy && c.discrepancy.level === 'major');
+  const majorNoReason = major.filter((c) => !String(c.applicant_reason || '').trim());
   const noNames = cmps.filter((c) => !((c.actual || {}).partner_names || '').trim());
   const lines = [];
   if (bad.length) lines.push(`事前申請と食い違いのある明細が${bad.length}件あります(各明細の「事前申請との照合」で、どこが違うかを確認してください)`);
@@ -7848,7 +7867,8 @@ function exdPreappDecisionNoteHtml(full) {
   return `<div class="exd-preapp exd-preapp-box-bad" style="margin-bottom:8px;">
     <div class="exd-preapp-title">⚠ 承認の前に確認してください</div>
     <ul style="margin:4px 0 4px 18px;padding:0;">${lines.map((l) => `<li>${exdEsc(l)}</li>`).join('')}</ul>
-    ${major.length ? `<div id="exd-major-reason-wrap"><label>予定金額と大きく違うのに承認する理由<span class="required-mark">(承認するときだけ必須)</span></label>
+    ${major.filter((c) => String(c.applicant_reason || '').trim()).map((c) => `<div class="hint-inline" style="margin:4px 0;">申請者の理由: ${exdEsc(c.applicant_reason)}</div>`).join('')}
+    ${majorNoReason.length ? `<div id="exd-major-reason-wrap"><label>申請者が金額の理由を書いていません。承認の理由<span class="hint-inline">(任意・古い申請は書かなくても承認できます)</span></label>
     <div class="hint-inline">差し戻す・却下するときは、この欄は書かなくて構いません(下の「理由」だけ書いてください)。</div>
     <textarea id="exd-major-reason" placeholder="例: 事前申請の金額が誤りだった。宿泊も含む"></textarea></div>` : ''}
   </div>`;
@@ -18438,7 +18458,9 @@ async function doRequestDetailDecide(action, reason) {
     const majorBox = document.getElementById('exd-major-reason');
     if (majorBox) {
       approveReason = majorBox.value.trim();
-      if (!approveReason) { showError('rdetail-error', '事前申請の予定金額と大きく違う明細があります。承認する理由を入力してください。'); majorBox.focus(); return; }
+      // 申請者の理由が無いのは、2026-12-17より前に出された古い申請だけ(今は申請時に必須)。古い申請は理由なしで承認できる。
+      // 理由が要るかどうかはサーバーが決め、足りなければサーバーの案内文を出す。
+      approveReason = approveReason || null;
     }
   }
   try {
