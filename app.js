@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v321-staging';
-const BUILD_DEPLOYED_AT = '2026-12-16T07:27:25.371Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v322-staging';
+const BUILD_DEPLOYED_AT = '2026-12-17T01:27:40.016Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -12973,6 +12973,16 @@ function siteProposerText(s) {
   return s.origin_hint ? `${named}〔${s.origin_hint}〕` : named;
 }
 
+// 現場名の似ている度合い(2文字ずつの一致率、0〜1)。空白は無視する。
+function siteNameDice(a, b) {
+  const grams = (t) => { const s = String(t || '').replace(/[\s　]/g, ''); const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  const ga = grams(a); const gb = grams(b);
+  let na = 0; let nb = 0; let common = 0;
+  ga.forEach((v) => { na += v; });
+  gb.forEach((v, k) => { nb += v; if (ga.has(k)) common += Math.min(v, ga.get(k)); });
+  return na + nb === 0 ? 0 : (2 * common) / (na + nb);
+}
+
 async function loadSiteAdminList() {
   const session = getSession();
   const listEl = document.getElementById('site-admin-list');
@@ -12990,7 +13000,13 @@ async function loadSiteAdminList() {
     }).catch(() => null);
     const pendingContracts = await rpc('admin_site_contract_list', { p_admin_employee_code: session.employeeCode, p_site_ids: rows.slice(0, 500).map((r) => Number(r.id)) }).catch(() => null);
     listEl.innerHTML = rows.map((s, i) => {
-      const candidates = candidateLists[i] || [];
+      const candidates = [...(candidateLists[i] || [])];
+      // 自動の候補が無くても、他の承認待ち現場に似た名前があれば統合先として出す(同じ現場を二重に申請された場合)。
+      rows.forEach((o) => {
+        if (Number(o.id) === Number(s.id) || candidates.some((c) => Number(c.candidate_site_id) === Number(o.id))) return;
+        const sim = siteNameDice(s.site_name, o.site_name);
+        if (sim >= 0.6) candidates.push({ candidate_site_id: o.id, candidate_site_name: o.site_name, similarity: sim });
+      });
       const detail = Array.isArray(details) ? details.find((row) => Number(row.id) === Number(s.id)) : null;
       const candidatesHtml = candidates.length > 0 ? `
         <div class="hint-inline" style="margin-top:6px;">似ている既存の現場:</div>
@@ -14710,11 +14726,28 @@ function scBindPicker(input, suggestEl, onPick, onClear) {
       try {
         const rows = await rpc('search_business_partners', { p_query: q });
         suggestEl.innerHTML = (rows || []).map((r) => `<button type="button" class="secondary sc-opt" data-id="${r.id}" data-name="${exdEsc(r.partner_name)}" style="display:block;width:100%;text-align:left;margin-top:4px;">${exdEsc(r.partner_name)}</button>`).join('')
-          || '<div class="hint-inline">該当する取引先がありません。取引先は経営管理アプリで登録します。</div>';
+          || `<div class="hint-inline">該当する取引先がありません。</div><button type="button" class="secondary sc-register" data-name="${exdEsc(input.value.trim())}" style="display:block;width:100%;text-align:left;margin-top:4px;">「${exdEsc(input.value.trim())}」を取引先に新しく登録する</button>`;
       } catch (e) { suggestEl.innerHTML = '<div class="hint-inline">検索に失敗しました。もう一度入力してください。</div>'; }
     }, 250);
   });
-  suggestEl.addEventListener('click', (ev) => {
+  suggestEl.addEventListener('click', async (ev) => {
+    // 取引先がまだ無いとき、ここで登録できる(経営管理アプリ・現場管理と共通の取引先一覧に入る)。
+    const reg = ev.target.closest('.sc-register');
+    if (reg) {
+      reg.disabled = true;
+      try {
+        const rows = await rpc('portal_register_business_partner', { p_employee_code: getSession().employeeCode, p_partner_name: reg.dataset.name });
+        const r = rows && rows[0];
+        if (!r) throw new Error('登録できませんでした。');
+        input.value = r.partner_name;
+        suggestEl.innerHTML = `<div class="hint-inline">${r.created ? '取引先に登録しました' : '登録済みの取引先を選びました'}: ${exdEsc(r.partner_name)}</div>`;
+        onPick(Number(r.partner_id), r.partner_name);
+      } catch (e) {
+        reg.disabled = false;
+        suggestEl.insertAdjacentHTML('beforeend', `<div class="hint-inline" style="color:var(--danger);">${exdEsc(e.message || '登録に失敗しました。')}</div>`);
+      }
+      return;
+    }
     const b = ev.target.closest('.sc-opt');
     if (!b) return;
     input.value = b.dataset.name;
