@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v324-staging';
-const BUILD_DEPLOYED_AT = '2026-12-19T15:14:23.538Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v325-staging';
+const BUILD_DEPLOYED_AT = '2026-12-19T15:42:01.170Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -9304,7 +9304,8 @@ async function switchEmployeeDetailTab(tab) {
   currentEmployeeDetailTab = tab;
   document.querySelectorAll('#employee-detail-tabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('#screen-employee-detail .tab-panel').forEach((p) => p.classList.toggle('active', p.id === `employee-detail-panel-${tab}`));
-  if (tab === 'basic') await loadEmployeeDetailBasic();
+  // 退職処理のカード(雇用状態)は基本情報タブにあるため、ここで必ず初期化する(押しても動かない不具合の修正)。
+  if (tab === 'basic') { await Promise.all([loadEmployeeDetailBasic(), loadEmployeeDetailPortalAccess()]); }
   else if (tab === 'leave') { await loadEmployeeDetailLeave(); await loadEmployeeDetailLeavePolicy(); await loadEmployeeDetailLeaveGrants(); }
   else if (tab === 'qual') await loadEmployeeDetailQual();
   else if (tab === 'supply') await loadEmployeeDetailSupply();
