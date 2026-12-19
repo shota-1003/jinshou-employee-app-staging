@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v323-staging';
-const BUILD_DEPLOYED_AT = '2026-12-17T01:53:43.588Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v324-staging';
+const BUILD_DEPLOYED_AT = '2026-12-19T15:14:23.538Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -2825,6 +2825,11 @@ function renderOcrFieldCandidates(card, kind, input, cands, status, warnMsg, onP
 
 // 1枚の写真をOCRし、検出したすべての領収書(receipts[])を返す。先頭領収書はこのカードへ反映する。
 // 2枚目以降は呼び出し側(handlePhotoFile)が同じ写真を共有する明細カードへ分割する(1画像:N領収書)。
+function showOcrStoppedNotice(el) {
+  el.textContent = 'AIの読み取りが止まっています(AIの利用料の残高が切れている可能性があります)。金額と日付は手で入力してください。';
+  el.style.color = '#f59e0b';
+}
+
 async function runOcrForItem(card, file) {
   const ocrStatus = card.querySelector('.ocr-status');
   ocrStatus.textContent = 'AIが内容を読み取っています...';
@@ -2837,12 +2842,14 @@ async function runOcrForItem(card, file) {
       body: JSON.stringify({ employeeCode: session.employeeCode, mimeType: file.type || 'image/jpeg', base64 }),
     });
     const json = await res.json().catch(() => null);
+    // 読み取りの窓口がエラーを返した(AIの利用料の残高切れ等)ときは、黙って空欄にせず知らせる。
+    if (!res.ok || (json && json.error)) { showOcrStoppedNotice(ocrStatus); return []; }
     const receipts = (json && Array.isArray(json.receipts)) ? json.receipts : [];
     if (!receipts.length) { ocrStatus.textContent = ''; return []; }
     fillCardFromReceipt(card, receipts[0]);
     return receipts;
   } catch (e) {
-    ocrStatus.textContent = '';
+    showOcrStoppedNotice(ocrStatus);
     return [];
   }
 }
