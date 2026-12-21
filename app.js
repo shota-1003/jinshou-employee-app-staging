@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v327-staging';
-const BUILD_DEPLOYED_AT = '2026-12-21T14:57:21.900Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v328-staging';
+const BUILD_DEPLOYED_AT = '2026-12-21T15:22:31.193Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -7677,7 +7677,7 @@ function exdNonExpenseHtml(ni, isAdmin) {
     return `<div class="field-group exd-nonexp" data-total="${total}">
       <div class="hint-inline"><strong>経費にしない金額</strong></div>
       <div class="hint-inline">${company
-    ? '会社カード等で会社が支払い済みの経費です。領収書を見て、経費にできない分があれば金額を入れてください。承認すると、その金額が本人への貸付として自動で記録されます。全額経費にできるなら0円のままにしてください。'
+    ? '会社カード等で会社が支払い済みの経費です。領収書を見て、経費にできない分があれば金額を入れてください。承認すると、その金額が本人への貸付として自動で記録されます。全額経費にできるなら0円のままにしてください。全額を経費にしないなら領収書の金額を入れてください。重複・誤申請なら、却下(取り下げ)してください。貸付にはなりません。'
     : '本人が立て替えた経費です。領収書を見て、経費にできない分があれば金額を入れてください。その分は本人に払いません(本人に払う額 = 領収書の金額 − 入れた金額)。全額経費にできるなら0円のままにしてください。'}</div>
       <div class="exd-category-form">
         <input type="number" class="exd-nonexp-amount" min="0" max="${total}" step="1" inputmode="numeric" value="${non}" aria-label="経費にしない金額(円)">
@@ -7696,8 +7696,8 @@ function exdNonExpenseHtml(ni, isAdmin) {
   if (company && st === 'rejected') {
     return `<div class="field-group exd-nonexp">
       <div class="hint-inline"><strong>経費にしない金額</strong></div>
-      ${exdRow('貸付', `領収書の全額 ${yen(total)} が、本人への貸付になっています(除外したため)`)}
-      ${exdRow('確認', loan === total ? badge : `${badge}(貸付 ${yen(loan)})`)}
+      ${exdRow('取り下げ', '却下(取り下げ)しました。貸付にはなっていません(重複・誤申請・出し直しなど)')}
+      ${exdRow('確認', loan === 0 ? '<span class="status-badge done">貸付なし(正しい状態です)</span>' : `${badge}(貸付 ${yen(loan)})`)}
     </div>`;
   }
   if (company && st === 'approved') {
@@ -8257,7 +8257,7 @@ function renderExpenseRequestDetailHtml(full, opts) {
           ${exdRowText('この明細の承認者', it.approved_by)}
           ${exdRow('この明細の承認日時', dt(it.approved_at))}
           ${isAdmin && it.approval_status !== 'rejected'
-    ? `<div style="margin-top:6px;"><button type="button" class="secondary danger exd-item-exclude">${exdIsCompanyPaid(full) ? 'この明細を除外する（全額を本人への貸付にする）' : 'この明細を除外する（金額から差し引く）'}</button></div>` : ''}
+    ? `<div style="margin-top:6px;"><button type="button" class="secondary danger exd-item-exclude">${exdIsCompanyPaid(full) ? 'この明細を取り下げる（重複・誤申請用。貸付にはなりません）' : 'この明細を除外する（金額から差し引く）'}</button></div>` : ''}
           ${it.approval_status === 'rejected'
     ? '<div class="hint-inline">この明細は除外されています。合計金額にも税理士へ出す用紙にも含まれません。</div>' : ''}
           ${it.approval_reason ? exdRowText('承認・却下の理由', it.approval_reason) : ''}
