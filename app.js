@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v326-staging';
-const BUILD_DEPLOYED_AT = '2026-12-21T11:06:20.005Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v327-staging';
+const BUILD_DEPLOYED_AT = '2026-12-21T14:57:21.900Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -7657,11 +7657,79 @@ function exdSettlementSheetHtml(full) {
 // 「支払(承認とは別の状態)」節の中身(タイトル・現在の支払状態・支払の記録・支払記録フォーム)。
 // renderExpenseRequestDetailHtmlから、通常位置(明細の下)と画面上部の強調表示の両方で
 // 同じidのフォームを二重に出さないよう、1回だけ組み立てて呼び出し側が配置場所を決める。
+// 会社払い(会社カード等で会社がすでに支払った経費)か。会社払いには社員への「支払」がない
+// (2026-12-21 Shota指摘「支払うものがないから、承認しかないよな」)。
+function exdIsCompanyPaid(full) {
+  const h = (full && full.header) || {}; const pay = (full && full.payment) || {};
+  return h.expense_category === 'company_expense' || pay.status === 'not_applicable';
+}
+
+// 経費にしない金額(2026-12-21 Shota指示)。会社払いは承認すると本人への貸付になり、立替は本人に払う額から引かれる。
+// info は admin_get_expense_non_expense_info の明細1件分。古いDB(関数なし)では null で、何も出さない。
+function exdNonExpenseHtml(ni, isAdmin) {
+  if (!isAdmin || !ni) return '';
+  const yen = (n) => `${Number(n || 0).toLocaleString('ja-JP')}円`;
+  const company = ni.expense_category === 'company_expense';
+  const total = Number(ni.receipt_total || 0); const non = Number(ni.non_expense_amount || 0);
+  const loan = Number(ni.loan_amount || 0);
+  const st = ni.approval_status;
+  if (st === 'pending' || st === 'on_hold') {
+    return `<div class="field-group exd-nonexp" data-total="${total}">
+      <div class="hint-inline"><strong>経費にしない金額</strong></div>
+      <div class="hint-inline">${company
+    ? '会社カード等で会社が支払い済みの経費です。領収書を見て、経費にできない分があれば金額を入れてください。承認すると、その金額が本人への貸付として自動で記録されます。全額経費にできるなら0円のままにしてください。'
+    : '本人が立て替えた経費です。領収書を見て、経費にできない分があれば金額を入れてください。その分は本人に払いません(本人に払う額 = 領収書の金額 − 入れた金額)。全額経費にできるなら0円のままにしてください。'}</div>
+      <div class="exd-category-form">
+        <input type="number" class="exd-nonexp-amount" min="0" max="${total}" step="1" inputmode="numeric" value="${non}" aria-label="経費にしない金額(円)">
+        <span>円(領収書 ${yen(total)})</span>
+      </div>
+      <div class="exd-category-form">
+        <input type="text" class="exd-nonexp-reason" maxlength="200" placeholder="理由(例: 私的な飲食分)" value="${exdEsc(ni.non_expense_reason || '')}">
+        <button type="button" class="secondary exd-nonexp-save">保存する</button>
+      </div>
+      <div class="error exd-nonexp-error"></div>
+    </div>`;
+  }
+  const badge = ni.consistent
+    ? '<span class="status-badge done">承認額と貸付は一致しています</span>'
+    : '<span class="status-badge rejected">承認額と貸付が食い違っています(要確認)</span>';
+  if (company && st === 'rejected') {
+    return `<div class="field-group exd-nonexp">
+      <div class="hint-inline"><strong>経費にしない金額</strong></div>
+      ${exdRow('貸付', `領収書の全額 ${yen(total)} が、本人への貸付になっています(除外したため)`)}
+      ${exdRow('確認', loan === total ? badge : `${badge}(貸付 ${yen(loan)})`)}
+    </div>`;
+  }
+  if (company && st === 'approved') {
+    return `<div class="field-group exd-nonexp">
+      <div class="hint-inline"><strong>経費にしない金額</strong></div>
+      ${exdRow('経費にしない金額', non > 0 ? `${yen(non)}${ni.non_expense_reason ? `(${exdEsc(ni.non_expense_reason)})` : ''}` : 'なし(全額を経費にしました)')}
+      ${exdRow('本人への貸付', loan > 0 ? `${yen(loan)}を貸付金台帳に記録済み` : 'なし')}
+      ${exdRow('確認', badge)}
+    </div>`;
+  }
+  if (!company && st === 'approved') {
+    return `<div class="field-group exd-nonexp">
+      <div class="hint-inline"><strong>経費にしない金額</strong></div>
+      ${exdRow('経費にしない金額', non > 0 ? `${yen(non)}${ni.non_expense_reason ? `(${exdEsc(ni.non_expense_reason)})` : ''}` : 'なし(全額を経費にしました)')}
+      ${exdRow('本人に払う額', yen(Math.max(total - non, 0)))}
+    </div>`;
+  }
+  return '';
+}
+
 function exdBuildPaymentSectionHtml(full, opts) {
   const isAdmin = !!(opts && opts.isAdmin);
   const a = full.amounts || {}; const pay = full.payment || {}; const payable = full.payable || {};
   const yen = (n) => (n == null || n === '' ? '-' : `${Number(n).toLocaleString('ja-JP')}円`);
   const dOnly = (v) => (v ? (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? new Date(`${v}T00:00:00`).toLocaleDateString('ja-JP') : new Date(v).toLocaleDateString('ja-JP')) : '未実施');
+  if (exdIsCompanyPaid(full)) {
+    // 会社払いは支払う相手がいないので、支払予定日・支払日・「支払を記録する」を出さない。承認だけで完了する。
+    const loanSum = Object.values(full.nonexp_by_item || {}).reduce((s, x) => s + Number(x.loan_amount || 0), 0);
+    return `<div class="form-title" style="font-size:15px;">支払</div>
+      <div class="hint-inline">会社払い(法人カード等)の経費です。社員への支払いはありません。承認すれば完了です。</div>
+      ${loanSum > 0 ? `<div class="hint-inline">経費にしない分 <strong>${yen(loanSum)}</strong> は、本人への貸付として貸付金台帳に記録されています(貸付金管理で確認できます)。</div>` : ''}`;
+  }
   let html = `<div class="form-title" style="font-size:15px;">支払(承認とは別の状態です)</div>
     <div class="field-group">
       ${exdRowText('支払の状態', EXD_PAYMENT_STATUS_LABEL[pay.status] || pay.status)}
@@ -7937,7 +8005,7 @@ function renderExpenseRequestDetailHtml(full, opts) {
   const payTodayStr = typeof todayJST === 'function' ? todayJST() : new Date().toISOString().slice(0, 10);
   const payIsOverdue = payUnpaidAmount && !!pay.scheduled_payment_date
     && String(pay.scheduled_payment_date).slice(0, 10) < payTodayStr;
-  const payShowAtTop = isAdmin && payUnpaidAmount;
+  const payShowAtTop = isAdmin && payUnpaidAmount && !exdIsCompanyPaid(full);
 
   // 2026-09-12 Shota指摘(原文、要約)「レシートばーって並べて、さっき承認するがあるべきじゃない
   // 普通にで、この下に支払いを記録するじゃないの」。明細が多い申請で「承認する」ボタン
@@ -8189,11 +8257,12 @@ function renderExpenseRequestDetailHtml(full, opts) {
           ${exdRowText('この明細の承認者', it.approved_by)}
           ${exdRow('この明細の承認日時', dt(it.approved_at))}
           ${isAdmin && it.approval_status !== 'rejected'
-    ? `<div style="margin-top:6px;"><button type="button" class="secondary danger exd-item-exclude">この明細を除外する（金額から差し引く）</button></div>` : ''}
+    ? `<div style="margin-top:6px;"><button type="button" class="secondary danger exd-item-exclude">${exdIsCompanyPaid(full) ? 'この明細を除外する（全額を本人への貸付にする）' : 'この明細を除外する（金額から差し引く）'}</button></div>` : ''}
           ${it.approval_status === 'rejected'
     ? '<div class="hint-inline">この明細は除外されています。合計金額にも税理士へ出す用紙にも含まれません。</div>' : ''}
           ${it.approval_reason ? exdRowText('承認・却下の理由', it.approval_reason) : ''}
         </div>
+        ${exdNonExpenseHtml((full.nonexp_by_item || {})[String(it.expense_item_id)], isAdmin)}
         <div class="field-group">
           ${exdRow('領収書の原本', `<span class="status-badge ${it.original_receipt_collected_at ? 'done' : 'warn'}">${it.original_receipt_collected_at ? '回収済み' : '未回収'}</span>`)}
           ${it.original_receipt_collected_at ? exdRowText('回収した人・日時', `${it.original_receipt_collected_by || ''}・${dt(it.original_receipt_collected_at)}`) : ''}
@@ -8237,6 +8306,12 @@ async function renderExpenseRequestDetailInto(containerId, requestId, opts) {
       const byItem = new Map((cmpRows || []).map((c) => [String(c.expense_item_id), c]));
       (full.items || []).forEach((it) => { it.preapp_cmp = byItem.get(String(it.expense_item_id)) || null; });
     } catch (e) { /* 照合情報が取れなくても、申請の詳細そのものは表示する */ }
+    // 経費にしない金額・貸付の記録(2026-12-21)。関数がまだ無い環境でも詳細そのものは表示する。
+    try {
+      const ni = await rpc('admin_get_expense_non_expense_info', { p_admin_employee_code: session.employeeCode, p_employee_request_id: Number(requestId) });
+      full.nonexp_by_item = {};
+      ((ni && ni.items) || []).forEach((x) => { full.nonexp_by_item[String(x.item_id)] = x; });
+    } catch (e) { full.nonexp_by_item = {}; }
   }
   el.innerHTML = renderExpenseRequestDetailHtml(full, { mode, canDecide: opts && opts.canDecide });
   wireExpenseRequestDetail(el, full, { mode, requestId, onChanged: opts && opts.onChanged });
@@ -8389,6 +8464,30 @@ function wireExpenseRequestDetail(el, full, ctx) {
         });
         await reload();
       } catch (e) { ex.disabled = false; alert(e.message || '除外できませんでした。'); }
+    });
+  });
+
+  // 経費にしない金額を保存する(2026-12-21)。承認前だけ。承認すると会社払いは貸付に、立替は支払額から引かれる。
+  el.querySelectorAll('.exd-item').forEach((itemEl) => {
+    const save = itemEl.querySelector('.exd-nonexp-save');
+    if (!save) return;
+    save.addEventListener('click', async () => {
+      const box = itemEl.querySelector('.exd-nonexp');
+      const errEl = itemEl.querySelector('.exd-nonexp-error');
+      const amount = Number(itemEl.querySelector('.exd-nonexp-amount').value || 0);
+      const reason = itemEl.querySelector('.exd-nonexp-reason').value.trim();
+      errEl.textContent = '';
+      if (!Number.isInteger(amount) || amount < 0) { errEl.textContent = '0以上の整数(円)で入力してください。'; return; }
+      if (amount > Number(box.dataset.total || 0)) { errEl.textContent = '領収書の金額を超えています。'; return; }
+      if (amount > 0 && !reason) { errEl.textContent = '経費にしない理由を入力してください。'; return; }
+      save.disabled = true;
+      try {
+        await rpc('admin_set_expense_item_non_expense', {
+          p_admin_employee_code: session.employeeCode, p_item_id: Number(itemEl.dataset.itemId),
+          p_amount: amount, p_reason: reason || null,
+        });
+        await reload();
+      } catch (e) { save.disabled = false; errEl.textContent = e.message || '保存できませんでした。'; }
     });
   });
 
