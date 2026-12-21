@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v325-staging';
-const BUILD_DEPLOYED_AT = '2026-12-19T15:42:01.170Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v326-staging';
+const BUILD_DEPLOYED_AT = '2026-12-21T11:06:20.005Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -6979,7 +6979,7 @@ function confirmUnusualExpenseItems(items) {
 }
 
 // --- 管理者 ---
-let expenseLedgerAdminFilters = { yearMonth: '', employeeCode: '', statusGroup: '' };
+let expenseLedgerAdminFilters = { yearMonth: '', employeeCode: '', statusGroup: '', kind: '' };
 let expenseLedgerAdminRows = [];
 
 async function loadExpenseLedgerAdmin() {
@@ -6997,7 +6997,8 @@ async function loadExpenseLedgerAdmin() {
       p_year_month: null,
       p_target_employee_code: expenseLedgerAdminFilters.employeeCode || null,
       p_status_group: expenseLedgerAdminFilters.statusGroup || null,
-    }) || []).filter((r) => !expenseLedgerAdminFilters.yearMonth || expenseMonthlyKey(r) === expenseLedgerAdminFilters.yearMonth);
+    }) || []).filter((r) => !expenseLedgerAdminFilters.yearMonth || expenseMonthlyKey(r) === expenseLedgerAdminFilters.yearMonth)
+      .filter((r) => !expenseLedgerAdminFilters.kind || r.expense_category === expenseLedgerAdminFilters.kind);
     // 却下された明細は、税理士へ出す紙にも載せないので、合計にも入れない(2026-11-02)。
     // 合計は「支払い済み」だけ。まだ払っていない分は足さず、別に出す(2026-11-06 Shota指示)。
     const liveRows = expenseLedgerAdminRows.filter((r) => r.item_approval_status !== 'rejected');
@@ -21734,6 +21735,17 @@ function init() {
       if (!chip) return;
       elaStatusEl.querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('active', c === chip));
       expenseLedgerAdminFilters.statusGroup = chip.dataset.status || '';
+      loadExpenseLedgerAdmin();
+    });
+  }
+  // 払い方で分ける: 立替(社員が自分のお金で払い、現金などで精算) / 会社払い(法人カード等)。2026-12-21 Shota依頼。
+  const elaKindEl = document.getElementById('ela-kind-filter');
+  if (elaKindEl) {
+    elaKindEl.addEventListener('click', (ev) => {
+      const chip = ev.target.closest('.filter-chip');
+      if (!chip) return;
+      elaKindEl.querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      expenseLedgerAdminFilters.kind = chip.dataset.kind || '';
       loadExpenseLedgerAdmin();
     });
   }

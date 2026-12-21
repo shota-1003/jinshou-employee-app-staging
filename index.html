@@ -2653,6 +2653,12 @@
       <button type="button" class="filter-chip" data-status="paid">支払済み</button>
       <button type="button" class="filter-chip" data-status="original_uncollected">原本未回収(支払い済み)</button>
     </div>
+    <div class="hint" style="margin-top:8px;">払い方で分ける</div>
+    <div class="filter-row" id="ela-kind-filter">
+      <button type="button" class="filter-chip active" data-kind="">すべて</button>
+      <button type="button" class="filter-chip" data-kind="employee_advance">立替(社員が自分のお金で払った・現金などで精算)</button>
+      <button type="button" class="filter-chip" data-kind="company_expense">会社のカードなどで払った(会社払い)</button>
+    </div>
     </div>
     <div class="hint" id="ela-count" style="margin:10px 0;"></div>
     <button type="button" class="secondary" id="ela-export-csv">税理士向けCSVを書き出す</button>
