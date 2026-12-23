@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v328-staging';
-const BUILD_DEPLOYED_AT = '2026-12-21T15:22:31.193Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v329-staging';
+const BUILD_DEPLOYED_AT = '2026-12-23T22:03:49.740Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -15680,6 +15680,65 @@ function addDailyReportEntry(prefill, canAppend, siteQuery) {
   return siteReady;
 }
 
+// ================= 職長の日報ロック =================
+// 職長は、その日のメンバー(外注含む)の日報がそろうまで自分の日報を提出できない(2026-12-23 Shota指示)。
+// 止めるのはサーバー(submit_daily_report)。ここは「誰がまだか」を見せて、その場で片付ける欄。
+let foremanGateSeq = 0;
+async function loadForemanGate(dateStr) {
+  const box = document.getElementById('daily-report-foreman-gate');
+  if (!box) return;
+  const seq = ++foremanGateSeq;
+  const session = getSession();
+  const own = dailyReportTarget.type === 'self' || (dailyReportTarget.type === 'employee' && dailyReportTarget.employeeCode === session.employeeCode);
+  if (!own || !dateStr) { box.style.display = 'none'; return; }
+  let rows = [];
+  try {
+    rows = await rpc('get_my_foreman_report_gate', { p_employee_code: session.employeeCode, p_date: dateStr });
+  } catch (e) { console.warn('foreman gate', e && e.message); }
+  if (seq !== foremanGateSeq) return;
+  box.textContent = '';
+  if (!rows || rows.length === 0) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+  const title = el('div', `まだ日報が出ていない人 ${rows.length}件（そろうまで提出できません）`);
+  title.style.fontWeight = '700';
+  box.append(title, el('div', '社員は本人に出してもらってください。来ていない人は「来ていない」を押すと、配置カレンダーからも外れます。', 'hint-inline'));
+  const err = el('div', '', 'error');
+  const run = async (btn, fn, args) => {
+    btn.disabled = true; err.textContent = '';
+    try { await rpc(fn, args); await loadForemanGate(dateStr); } catch (e) { btn.disabled = false; err.textContent = e.message || '登録できませんでした。'; err.style.display = 'block'; }
+  };
+  for (const r of rows) {
+    const line = el('div');
+    line.style.cssText = 'margin-top:10px;padding-top:10px;border-top:1px solid rgba(128,128,128,.3);';
+    line.append(el('div', `${r.member_name}${r.kind === 'subcontractor' ? '（外注）' : ''}　${r.site_name || ''}`));
+    if (r.kind === 'subcontractor') {
+      const people = el('input'); people.type = 'number'; people.min = '1'; people.max = '99'; people.value = String(r.planned_people || 1);
+      people.style.width = '80px'; people.setAttribute('aria-label', '人数');
+      const workType = el('select'); workType.style.width = 'auto'; workType.setAttribute('aria-label', '勤務区分');
+      for (const w of ['終日', '午前', '午後']) workType.append(new Option(w, w));
+      const save = el('button', 'この人数で登録'); save.type = 'button'; save.style.width = 'auto';
+      save.addEventListener('click', () => run(save, 'foreman_report_subcontractor', {
+        p_employee_code: session.employeeCode, p_date: dateStr, p_member_id: r.member_id, p_people: Number(people.value), p_work_type: workType.value,
+      }));
+      const inputs = el('div'); inputs.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+      inputs.append(people, el('span', '名'), workType, save);
+      line.append(inputs);
+    }
+    // 端末の確認ダイアログは使えないことがあるため、2回押しで確定する。
+    const absent = el('button', '来ていない', 'secondary'); absent.type = 'button'; absent.style.width = 'auto';
+    absent.addEventListener('click', () => {
+      if (!absent.dataset.armed) { absent.dataset.armed = '1'; absent.textContent = 'もう一度押すと配置から外します'; return; }
+      run(absent, 'foreman_mark_not_coming', { p_employee_code: session.employeeCode, p_date: dateStr, p_member_id: r.member_id });
+    });
+    line.append(absent);
+    box.append(line);
+  }
+  const reload = el('button', 'もう一度確認する', 'secondary'); reload.type = 'button';
+  reload.addEventListener('click', () => loadForemanGate(dateStr));
+  box.append(err, reload);
+}
+
 // ================= 外注（応援）人数の登録(P0-3) =================
 // 職長が自分の日報登録時に、当日その現場へ入った外注を「会社+人数」で登録する。社員自身の日報
 // (submit_daily_report)には手を加えず、独立RPC submit_subcontractor_headcount_report を使う。
@@ -16000,6 +16059,7 @@ async function loadDailyReportForDate(dateStr) {
   loadDailyReportRecentSites();
   loadDailyReportAssignmentChips(dateStr);
   loadDrScSection(dateStr);
+  loadForemanGate(dateStr);
 
   let existing = [];
   let existingLoaded = false;
@@ -16308,6 +16368,7 @@ async function doSubmitDailyReport(isDraft) {
     showDone(msg, 'menu-apply');
   } catch (e) {
     showError('daily-report-error', friendlyDailyReportError(e));
+    loadForemanGate(dateStr);
   } finally {
     btn.disabled = false;
   }
@@ -16414,8 +16475,12 @@ function attendanceBookHtml(rows, summary, opts) {
   };
   const isWorked = (r) => Number(r.headcount) > 0 && !!r.site_names;
   const worked = rows.filter(isWorked);
-  const halfDays = worked.filter((r) => Number(r.headcount) === 0.5).length;
-  const fullDays = worked.length - halfDays;
+  // 日勤と夜勤を続けて入った日は人工の分だけ数える(夜勤の日・上限2・2026-11-26から。
+  // scripts/lib/payroll-attendance.js と SQL の attendance_extra_manday と同じ式)。
+  const extras = worked.map((r) => (r.is_night && String(r.work_date) >= '2026-11-26' && Number(r.headcount) > 1 ? Math.min(Number(r.headcount), 2) - 1 : 0));
+  const halves = worked.filter((r) => Number(r.headcount) === 0.5).length;
+  const halfDays = halves + extras.filter((x) => x > 0 && x < 1).length;
+  const fullDays = worked.length - halves + extras.filter((x) => x >= 1).length;
   const sum = (key, list) => (list || rows).reduce((a, r) => a + Number(r[key] || 0), 0);
   const overtime = sum('overtime_hours');
   const sundayWork = rows.filter((r) => r.is_sunday_work);

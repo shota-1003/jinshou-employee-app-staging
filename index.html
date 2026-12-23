@@ -714,7 +714,7 @@
 
       <div id="daily-report-entry-list"></div>
 
-      <button type="button" class="secondary" id="daily-report-add-entry">＋ もう1現場を追加(午前/午後で分ける場合)</button>
+      <button type="button" class="secondary" id="daily-report-add-entry">＋ もう1現場を追加(午前と午後・日勤と夜勤)</button>
       <button type="button" class="link" id="daily-report-add-special-entry">現場が3件以上ある場合はこちら(特殊日報)</button>
       <div class="preapproval-warning" id="daily-report-special-warning" style="display:none;">
         <span class="icon-slot" data-icon="alert-triangle"></span>
@@ -749,6 +749,7 @@
         <label for="daily-report-edit-reason">修正理由<span class="required-mark">(この日はすでに確認・反映済みのため必須)</span></label>
         <textarea id="daily-report-edit-reason" rows="2" placeholder="例: 現場を間違えていたため／時間を記入し間違えたため など"></textarea>
       </div>
+      <div id="daily-report-foreman-gate" style="display:none;margin:10px 0;padding:12px;border:2px solid #d9822b;border-radius:10px;"></div>
       <div class="error" id="daily-report-error"></div>
       <button id="daily-report-submit">日報を提出する</button>
       <button type="button" class="secondary" id="daily-report-save-draft">下書きとして保存する</button>
