@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v330-staging';
-const BUILD_DEPLOYED_AT = '2026-12-27T08:16:26.415Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v331-staging';
+const BUILD_DEPLOYED_AT = '2026-12-27T10:10:40.819Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -18871,7 +18871,7 @@ function renderDrmDateNav() {
     </div>`;
   // 日付切替時は、選択日のすべての集計(件数要約・内訳バケット・サマリーカード・未提出バナー・一覧)を
   // 選択日で再取得する。renderだけ日付を変えて中身が本日固定のまま、という状態を作らない。
-  const setDate = (d) => { drmSelectedDate = d; drmFilters.dateFrom = d; drmFilters.dateTo = d; document.getElementById('drm-date-from').value = d; document.getElementById('drm-date-to').value = d; renderDrmDateNav(); loadDrmSummary(); loadDrmMissingBanner(); loadDailyReportManagementList(); };
+  const setDate = drmShowDate;
   document.getElementById('drm-date-prev').addEventListener('click', () => setDate(shift(-1)));
   document.getElementById('drm-date-next').addEventListener('click', () => setDate(shift(1)));
   const todayBtn = document.getElementById('drm-date-today');
@@ -18940,14 +18940,131 @@ async function renderDrmDaySummary() {
         <span>└ 対象外 ${empExc}名</span><span></span>
         <span style="grid-column:1 / -1;font-weight:700;margin-top:6px;">外注 対象 ${scTarget}名<span class="hint" style="font-weight:400;">（配置カレンダーの会社別予定人数）</span></span>
         <span>├ 提出済み ${scSubmitted}名</span><span>├ 未提出 <b${scMissing > 0 ? ' style="color:var(--danger,#d9534f);"' : ''}>${scMissing}名</b>${scShortCos > 0 ? ` <span class="hint" style="font-weight:400;">(${scShortCos}社)</span>` : ''}</span>
-        <span>└ 対象外 ${scUnexpected}名<span class="hint" style="font-weight:400;">（予定外の報告）</span></span><span></span>
+        <span>└ 予定より多い <b${scUnexpected > 0 ? ' style="color:var(--danger,#d9534f);"' : ''}>${scUnexpected}名</b></span><span></span>
         <span style="grid-column:1 / -1;margin-top:6px;"></span>
         <span${Number(s.needs_review_count || 0) > 0 ? ' style="color:var(--warning,#e0a021);font-weight:700;"' : ''}>要確認 ${Number(s.needs_review_count || 0)}件</span><span>差し戻し ${Number(s.rejected_count || 0)}件</span>
         <span>取消 ${Number(s.cancelled_count || 0)}件</span><span></span>
       </div>`;
   } catch (e) { el.innerHTML = ''; }
+  renderDrmSubcontractorOver();
   renderDrmSubcontractorMissing();
   renderDrmUnplanned();
+}
+
+// 配置カレンダーの予定より日報が多い会社の内訳を作る(2026-12-27 社長指示)。
+// 多いかどうかは照合(admin_get_subcontractor_reconciliation)の会社合計で決め、
+// どの現場の誰かは、その日の配置と日報から並べる。予定に無い現場は unplanned=true。
+function drmBuildOverCompanies(reconRows, schedules, reportRows) {
+  const siteKey = (id, name) => (id != null ? `id:${id}` : `name:${name || ''}`);
+  return (reconRows || [])
+    .filter((r) => Number(r.reported_headcount) > Number(r.planned_headcount))
+    .map((r) => {
+      const name = r.company_name || '';
+      const planned = new Map();
+      (schedules || []).forEach((s) => {
+        if (s.counts_as_deployment === false) return;
+        (s.members || []).forEach((m) => {
+          if (m.company_name !== name) return;
+          if (m.member_type !== 'subcontractor' && m.member_type !== 'subcontractor_company') return;
+          const key = siteKey(s.site_id, s.label || s.site_name);
+          const cur = planned.get(key) || { site: s.site_name || s.label || '(現場未設定)', count: 0 };
+          cur.count += m.member_type === 'subcontractor_company' ? Number(m.headcount || 0) : 1;
+          planned.set(key, cur);
+        });
+      });
+      const reported = new Map();
+      (reportRows || []).forEach((d) => {
+        if (d.subcontractor_company_name !== name) return;
+        if (d.report_status !== 'submitted' && d.report_status !== 'confirmed') return;
+        const key = siteKey(d.site_id, d.site_name);
+        const cur = reported.get(key) || { site: d.site_name || '(現場未設定)', people: [], unplanned: !planned.has(key) };
+        const who = d.subcontractor_worker_name || `まとめて${Number(d.subcontractor_headcount || 0)}名(代理入力)`;
+        if (!cur.people.includes(who)) cur.people.push(who);
+        reported.set(key, cur);
+      });
+      return {
+        companyName: name,
+        planned: Number(r.planned_headcount),
+        reported: Number(r.reported_headcount),
+        plannedSites: [...planned.values()],
+        reportedSites: [...reported.values()].sort((a, b) => Number(b.unplanned) - Number(a.unplanned)),
+      };
+    });
+}
+
+let drmOverTicket = 0;
+// 「予定より日報が多い」の表示。選んだ日の内訳と、直近7日で同じことが起きた日を出す。
+async function renderDrmSubcontractorOver() {
+  const el = document.getElementById('drm-sc-over');
+  if (!el) return;
+  const session = getSession();
+  const date = drmSelectedDate;
+  const ticket = ++drmOverTicket;
+  el.innerHTML = '';
+  const recon = (d) => rpc('admin_get_subcontractor_reconciliation', { p_admin_employee_code: session.employeeCode, p_report_date: d });
+  const base = date > todayJST() ? todayJST() : date;
+  const days = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(base + 'T00:00:00');
+    d.setDate(d.getDate() - i);
+    days.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+  }
+  try {
+    const rows = await recon(date);
+    let companies = [];
+    let detailFailed = false;
+    if (drmBuildOverCompanies(rows, [], []).length) {
+      const [day, reports] = await Promise.all([
+        rpc('assignment_get_day', { p_employee_code: session.employeeCode, p_date: date }).catch(() => { detailFailed = true; return null; }),
+        rpc('admin_search_daily_reports', {
+          p_admin_employee_code: session.employeeCode, p_date_from: date, p_date_to: date,
+          p_employee_code: null, p_site_id: null, p_validation_status: null,
+          p_worker_type: 'subcontractor', p_subcontractor_company_id: null, p_report_status: null,
+        }).catch(() => { detailFailed = true; return []; }),
+      ]);
+      companies = drmBuildOverCompanies(rows, day && day.schedules, reports);
+    }
+    const recent = await Promise.all(days.filter((d) => d !== date).map(async (d) => {
+      const list = drmBuildOverCompanies(await recon(d), [], []);
+      return { date: d, people: list.reduce((s, c) => s + (c.reported - c.planned), 0) };
+    }));
+    if (ticket !== drmOverTicket) return;
+    const otherDays = recent.filter((r) => r.people > 0);
+    if (!companies.length && !otherDays.length) return;
+    const total = companies.reduce((s, c) => s + (c.reported - c.planned), 0);
+    const jp = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+    const detail = companies.map((c) => `
+      <div class="history-item" style="width:100%;text-align:left;opacity:1;">
+        <div style="font-weight:600;">${exdEsc(c.companyName)} <span style="color:var(--danger,#d9534f);font-weight:700;">${c.reported - c.planned}名多い</span></div>
+        <div class="hint">予定 ${c.planned}名 / 日報 ${c.reported}名</div>
+        ${detailFailed ? '<div class="hint">現場と名前の読み込みに失敗しました。下の日報一覧で確認してください。</div>' : `
+        <div class="hint">予定の現場: ${c.plannedSites.map((s) => `${exdEsc(s.site)} ${s.count}名`).join('、') || 'なし'}</div>
+        ${c.reportedSites.map((s) => `<div class="hint">日報: ${exdEsc(s.site)}${s.unplanned ? ' <span class="mini-tag danger">予定にない現場</span>' : ''}　${s.people.map((p) => exdEsc(p)).join('、')}</div>`).join('')}`}
+      </div>`).join('');
+    el.innerHTML = `
+      <div class="card" style="border-left:3px solid var(--danger,#d9534f);">
+        ${companies.length ? `
+        <div style="font-weight:700;margin-bottom:8px;color:var(--danger,#d9534f);">⚠️ 予定より日報が多い ${companies.length}社（合計${total}名）</div>
+        <div class="hint" style="margin-bottom:8px;">常用の現場なら配置カレンダーに予定を入れてください。下請・請負の現場の日報は出さない決まりです。</div>
+        ${detail}` : ''}
+        ${otherDays.length ? `
+        <div class="hint" style="margin-top:8px;font-weight:600;">直近7日で予定より多い日(押すとその日を表示)</div>
+        <div>${otherDays.map((r) => `<button type="button" class="filter-chip drm-over-day" data-date="${r.date}">${jp(r.date)} ${r.people}名</button>`).join(' ')}</div>` : ''}
+      </div>`;
+    el.querySelectorAll('.drm-over-day').forEach((btn) => {
+      btn.addEventListener('click', () => drmShowDate(btn.dataset.date));
+    });
+  } catch (e) {
+    if (ticket === drmOverTicket) el.innerHTML = '<div class="hint" style="color:var(--danger);">予定より多い日報の確認を読み込めませんでした。</div>';
+  }
+}
+
+// 日報管理の表示日を切り替える(日付ボタンと「予定より多い日」から使う)。
+function drmShowDate(d) {
+  drmSelectedDate = d; drmFilters.dateFrom = d; drmFilters.dateTo = d;
+  document.getElementById('drm-date-from').value = d;
+  document.getElementById('drm-date-to').value = d;
+  renderDrmDateNav(); loadDrmSummary(); loadDrmMissingBanner(); loadDailyReportManagementList();
 }
 
 // 外注「会社単位」の出勤報告 照合(仕様6/7/8)。配置カレンダーの会社別予定人数と、その日に届いた
