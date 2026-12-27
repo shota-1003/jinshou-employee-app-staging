@@ -26,8 +26,8 @@ const SUPABASE_ANON_KEY = 'sb_publishable_UVAjFJSjIs7Sl2tMpLWRkQ_uyDw9eyW';
 const IS_STAGING = true;
 // 画面下部の小さなビルド情報表示用。各deployスクリプトが、sw.jsのCACHE_NAME更新と同じ
 // タイミングでこの2行(コピー先のみ)を書き換える(空文字のままなら「不明」として表示する)。
-const APP_BUILD_VERSION = 'jinshou-employee-app-v329-staging';
-const BUILD_DEPLOYED_AT = '2026-12-23T22:03:49.740Z';
+const APP_BUILD_VERSION = 'jinshou-employee-app-v330-staging';
+const BUILD_DEPLOYED_AT = '2026-12-27T08:16:26.415Z';
 // VAPID公開鍵は秘匿情報ではないためそのまま埋め込む(.envのVAPID_PUBLIC_KEYと同じ値、
 // mail-secretary等の他アプリと共通の会社送信元アイデンティティを再利用する)。
 const VAPID_PUBLIC_KEY = 'BAwOlLW9xTd5GUuIFaj_a-8VjxlLUEPWSlOaZpy5-0_M0DPkyWokfCBXZdRqsZGsMvvFAU6i2wWKP8KRQWepR2A';
@@ -5874,6 +5874,17 @@ async function renderAdminTodayTasks(session) {
         rows.push({ task_key: 'fulfillment_pending', label: '支払い・受け渡し待ち' + (nAlert ? '(うち期日未設定・超過 ' + nAlert + '件)' : ''), cnt: fp.items.length, nav_screen: 'fulfillment-pending', severity: nAlert ? 'urgent' : 'attention', sort_order: 41 });
       }
     } catch (_) { /* 取れなくても他の項目は出す */ }
+    // 外注の確認待ちの件数は、一覧と同じ期間で数え直す(締めて終わった月は数えない)。
+    const subCard = (rows || []).find((r) => r.task_key === 'subcontractor_pending_confirmation');
+    if (subCard) {
+      try {
+        subCard.cnt = (await rpc('admin_search_daily_reports', {
+          p_admin_employee_code: session.employeeCode, p_date_from: subPendingFrom(), p_date_to: null,
+          p_employee_code: null, p_site_id: null, p_validation_status: null, p_worker_type: 'subcontractor',
+          p_subcontractor_company_id: null, p_report_status: 'submitted',
+        }) || []).length;
+      } catch (_) { /* 数え直せないときは元の件数を出す */ }
+    }
     const actionable = (rows || []).filter((r) => Number(r.cnt) > 0).sort((a, b) => a.sort_order - b.sort_order);
     if (actionable.length === 0) {
       // 集約が取れなかったのに「対応なし」と出すと誤解を招くので、その場合は従来どおり何も出さない。
@@ -16231,12 +16242,20 @@ async function doSubmitDailyReport(isDraft) {
       const offOut = offW.querySelector('.dr-offsite-out').checked;
       if (offOut && !offW.querySelector('.dr-offsite-pref').value) { showError('daily-report-error', '県外に行った場合は、行き先の県を選んでください。'); return; }
     }
+    // 現場外で県外に行った日は「内容」も必須(2026-12-27 Shota指示。旅費表は後から内容を入れられないため)。
+    // 内容は日報のメモ(daily_reports.notes)の先頭に入れる。下書きと外注は対象外。
+    let entryNotes = el.querySelector('.dr-notes').value.trim();
+    if (!isDraft && employeeReport && offW && offW.style.display === 'block' && offW.querySelector('.dr-offsite-out').checked) {
+      const content = offW.querySelector('.dr-offsite-content').value.trim();
+      if (!content) { showError('daily-report-error', '県外に行った場合は、内容(何をしに行ったか)を入れてください。'); return; }
+      if (!entryNotes.startsWith(content)) entryNotes = entryNotes ? `${content}、${entryNotes}` : content;
+    }
     const hcEl = el.querySelector('.dr-headcount');
     entries.push({
       site_id: siteId, new_site_name: newSiteName, work_type: el.querySelector('.dr-work-type').value,
       headcount: hcEl ? hcEl.value : null,
       is_leader: el.querySelector('.dr-is-leader').checked, is_night_shift: el.querySelector('.dr-is-night-shift').checked,
-      notes: el.querySelector('.dr-notes').value.trim() || null,
+      notes: entryNotes || null,
       overtime_hours: overtimeVal ? Number(overtimeVal) : null,
       early_start_hours: earlyStartVal ? Number(earlyStartVal) : null,
       // 通勤早出・通勤残業は「チェックしたのに時間が0/未入力」を防ぐため、チェックされている
@@ -16332,9 +16351,12 @@ async function doSubmitDailyReport(isDraft) {
       const proxyEmployee = dailyReportTarget.type === 'employee' && !own; // 管理者が社員の分を代理入力(外注は対象外)
       const offEl = (own || proxyEmployee) ? Array.from(document.querySelectorAll('.daily-report-entry .dr-offsite-wrap')).find((w) => w.style.display === 'block') : null;
       if (offEl) {
-        const purpose = offEl.querySelector('.dr-offsite-purpose').value;
+        const kind = offEl.querySelector('.dr-offsite-purpose').value;
         const counterpart = offEl.querySelector('.dr-offsite-counterpart').value.trim();
         const isOut = offEl.querySelector('.dr-offsite-out').checked;
+        // 旅費表は予定の件名を先に見るため、件名にも内容が入るようにする(用件があれば後ろに括弧で添える)。
+        const content = isOut ? offEl.querySelector('.dr-offsite-content').value.trim() : '';
+        const purpose = content ? (kind ? `${kind}(${content})` : content) : kind;
         if (purpose || counterpart || isOut) {
           const offPref = isOut ? offEl.querySelector('.dr-offsite-pref').value : null;
           if (proxyEmployee) {
@@ -19297,11 +19319,16 @@ function applyDrmCardFilter(cardKey) {
 // 対応)。今日やることの管理ホームカード1回タップで、日報管理画面を「外注・提出済み・期間指定なし」
 // まで絞り込んだ状態で直接開く(admin_home_today_tasksのsubcontractor_pending_confirmation件数
 // とまったく同じ述語=一覧の母集団を一致させる)。
+// 締めて終わった月の分は出さない(2026-12-27 Shota指示)。今の給与期間と1つ前だけ=1つ前の期間の初日(26日)から。
+function subPendingFrom(today = todayJST()) {
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - (d >= 26 ? 2 : 3), 26)).toISOString().slice(0, 10);
+}
 function openSubcontractorPendingConfirmation() {
   // loadDailyReportManagement()自身が画面に入るたびdrmFiltersを既定(本日1日・絞り込みなし)へ
   // リセットするため、ここで直接drmFiltersへ書いても遷移直後に上書きされて消える。
   // 予約(drmPendingFilterOverride)へ積んでおき、リセット処理の直後に適用してもらう。
-  drmPendingFilterOverride = { workerType: 'subcontractor', status: 'submitted', dateFrom: '', dateTo: '' };
+  drmPendingFilterOverride = { workerType: 'subcontractor', status: 'pending_confirm', dateFrom: subPendingFrom(), dateTo: '' };
   showScreen('daily-report-management');
 }
 
@@ -19352,7 +19379,9 @@ async function loadDailyReportManagementList() {
       p_validation_status: null,
       p_worker_type: drmFilters.workerType || null,
       p_subcontractor_company_id: drmFilters.companyId ? Number(drmFilters.companyId) : null,
-      p_report_status: null, // 状態フィルタは同一データセットからクライアント側で再計算(0件→戻る→出現のstate破綻を防ぐ)
+      // 状態フィルタは同一データセットからクライアント側で再計算(0件→戻る→出現のstate破綻を防ぐ)。
+      // 確認待ちだけはサーバー側でも絞る: 一覧は新しい順の500件までのため、絞らないと古い確認待ちが落ちて見つからない。
+      p_report_status: drmFilters.status === 'pending_confirm' ? 'submitted' : null,
     });
     if (drmFilters.name) {
       const q = drmFilters.name;
@@ -19440,6 +19469,7 @@ function renderDrmAll() {
     // 取消グループは通常一覧から除外(「取消」タブ以外)。
     groupList = groupList.filter((g) => groupStatus(g) !== 'cancelled');
     if (drmFilters.status === 'submitted') groupList = groupList.filter((g) => { const s = groupStatus(g); return s === 'submitted' || s === 'confirmed'; });
+    else if (drmFilters.status === 'pending_confirm') groupList = groupList.filter((g) => g.rows.some((r) => r.report_status === 'submitted'));
     else if (drmFilters.status === 'rejected') groupList = groupList.filter((g) => groupStatus(g) === 'rejected');
     else if (drmFilters.status === 'draft') groupList = groupList.filter((g) => groupStatus(g) === 'draft');
     // '' (すべて) は全非取消
@@ -21457,7 +21487,21 @@ function init() {
     btn.addEventListener('click', () => {
       document.querySelectorAll('#drm-status-filter .filter-chip').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
+      const wasPending = drmFilters.status === 'pending_confirm';
       drmFilters.status = btn.dataset.status;
+      const setDrmRange = (from, to) => {
+        drmFilters.dateFrom = from; drmFilters.dateTo = to;
+        document.getElementById('drm-date-from').value = from;
+        document.getElementById('drm-date-to').value = to;
+      };
+      if (drmFilters.status === 'pending_confirm') {
+        // 確認待ちは外注だけの状態。終わった月は出さない。
+        drmFilters.workerType = 'subcontractor';
+        document.querySelectorAll('#drm-worker-type-filter .filter-chip').forEach((b) => b.classList.toggle('active', b.dataset.workerType === 'subcontractor'));
+        setDrmRange(subPendingFrom(), '');
+      } else if (wasPending && drmFilters.dateFrom === subPendingFrom() && !drmFilters.dateTo) {
+        setDrmRange(drmSelectedDate, drmSelectedDate);
+      }
       loadDailyReportManagementList();
     });
   });

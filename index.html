@@ -890,8 +890,10 @@
           <label>県外(この日を旅費の対象にする)</label>
         </div>
         <div class="dr-offsite-pref-wrap" style="display:none;">
-          <label>県外の都道府県</label>
+          <label>県外の都道府県<span class="required-mark">(必須)</span></label>
           <select class="dr-offsite-pref"></select>
+          <label>内容(何をしに行ったか・30文字まで)<span class="required-mark">(必須)</span></label>
+          <input type="text" class="dr-offsite-content" maxlength="30" placeholder="例: 足場の打合せ">
         </div>
         <div class="hint-inline">入れた内容は、個人カレンダーの予定として残ります。直す・消すときは、カレンダーで直してください。</div>
       </div>
@@ -1163,6 +1165,7 @@
     <div class="filter-row" id="drm-status-filter">
       <button type="button" class="filter-chip active" data-status="">すべての状態</button>
       <button type="button" class="filter-chip" data-status="submitted">提出済み</button>
+      <button type="button" class="filter-chip" data-status="pending_confirm">外注の確認待ち</button>
       <button type="button" class="filter-chip" data-status="rejected">差し戻し</button>
       <button type="button" class="filter-chip" data-status="draft">下書き</button>
       <button type="button" class="filter-chip" data-status="cancelled">取消済み</button>

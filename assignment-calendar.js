@@ -3944,18 +3944,25 @@
             outPrefWrap.append(el('div', 'ac-label', '県外の都道府県'));
             const outPref = el('select', 'ac-input');
             const prefs = ['北海道','青森県','岩手県','宮城県','秋田県','山形県','福島県','茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県','新潟県','富山県','石川県','福井県','山梨県','長野県','岐阜県','静岡県','愛知県','三重県','滋賀県','京都府','大阪府','兵庫県','奈良県','和歌山県','鳥取県','島根県','岡山県','広島県','山口県','香川県','愛媛県','高知県','福岡県','佐賀県','長崎県','熊本県','大分県','宮崎県','鹿児島県','沖縄県'];
-            outPref.append(...prefs.map((n) => { const o = el('option', null, n); o.value = n; return o; }));
-            outPref.value = draft.out_pref || '大阪府';
+            const prefNone = el('option', null, '県を選んでください（必須）'); prefNone.value = '';
+            outPref.append(prefNone, ...prefs.map((n) => { const o = el('option', null, n); o.value = n; return o; }));
+            outPref.value = draft.out_pref || '';
             const prior = el('label', 'ac-checkrow');
             const priorChk = el('input'); priorChk.type = 'checkbox'; priorChk.checked = /^前のり/.test(draft.title || '');
             prior.append(priorChk, el('span', null, ' 前のり（予定の名前の先頭に「前のり」を付けます）'));
             outPrefWrap.append(outPref, prior);
             outField.append(outRow, outPrefWrap);
             function syncOut() {
-                outField.style.display = draft.site_id ? 'none' : '';
+                outField.style.display = canMarkOut(draft) ? '' : 'none';
+                // 「現場外(県外)」は県外が決まっている。外せないようにして、県を必ず選ばせる。
+                const fixedOut = !!draft.site_id && draft.site_name === '現場外(県外)';
+                if (fixedOut) draft.out_flag = true;
+                outChk.disabled = fixedOut;
                 outChk.checked = !!draft.out_flag;
                 if (draft.out_pref) outPref.value = draft.out_pref;
                 outPrefWrap.style.display = outChk.checked ? '' : 'none';
+                titleInput.placeholder = draft.site_id && canMarkOut(draft) && draft.out_flag
+                    ? '県外の場合は、何をしに行くかを入力（必須）' : '現場を選んだ場合は空のままで構いません';
             }
             outChk.addEventListener('change', () => { draft.out_flag = outChk.checked; if (outChk.checked) draft.out_pref = outPref.value; syncOut(); });
             outPref.addEventListener('change', () => { draft.out_pref = outPref.value; });
@@ -4666,12 +4673,21 @@
             return i;
         }
 
+        // 県外の欄を出す予定: 現場がないものと、「現場外」「現場外(県外)」の現場を選んだもの。
+        function canMarkOut(draft) { return !draft.site_id || /^現場外/.test(draft.site_name || ''); }
+
         async function saveDraft(draft) {
             if (!draft.site_id && !String(draft.title || '').trim()) {
                 toast('現場を選ぶか、予定の名前を入力してください');
                 return false;
             }
             if (!draft.category_id) { toast('種別を選んでください'); return false; }
+            // 県外の予定は県と予定の名前(内容)の両方が必須(2026-12-27 Shota指示)。名前は上の確認で必須になっている。
+            // 「現場外」の現場を選んだ予定も同じ。こちらは現場があるので、名前の必須をここで確かめる。
+            if (canMarkOut(draft) && draft.out_flag) {
+                if (!draft.out_pref) { toast('県外の場合は、都道府県を選んでください'); return false; }
+                if (!String(draft.title || '').trim()) { toast('県外の場合は、予定の名前（何をしに行くか）を入力してください'); return false; }
+            }
             // 2026-10-28 二重送信の防止。登録ログに同じ保存が0.07秒差で2回走った記録が
             // 複数あり(二重タップ・通信が遅いときの押し直し)、新規登録なら同じ配置が
             // 二つできる。保存中の押し直しは無視する。
@@ -4720,8 +4736,9 @@
                 // 県外の印(旅費)。現場がない予定だけ。失敗しても配置の登録は済んでいるので、知らせるだけにする。
                 try {
                     const sid = saved && (Array.isArray(saved) ? saved[0] : saved).schedule_id;
-                    if (sid && !draft.site_id && (draft.out_flag || draft.out_had)) {
-                        await rpc('assignment_set_out_info', { p_employee_code: me, p_schedule_id: sid, p_is_out: !!draft.out_flag, p_prefecture: draft.out_flag ? (draft.out_pref || '大阪府') : null });
+                    const isOut = canMarkOut(draft) && !!draft.out_flag;
+                    if (sid && (isOut || draft.out_had)) {
+                        await rpc('assignment_set_out_info', { p_employee_code: me, p_schedule_id: sid, p_is_out: isOut, p_prefecture: isOut ? draft.out_pref : null });
                     }
                 } catch (eOut) { toast('配置は登録しました。県外の印(旅費)は保存できませんでした: ' + (eOut.message || '')); }
                 toast('登録しました');
